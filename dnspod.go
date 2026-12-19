@@ -27,6 +27,9 @@ func (r Record) RR() libdns.RR {
 // Provider wraps the provider implementation as a Caddy module.
 type Provider struct {
 	APIToken string `json:"api_token,omitempty"`
+
+	// baseURL replaces DNSPod's API address; set only by tests
+	baseURL string
 }
 
 func init() {
@@ -120,7 +123,10 @@ func (p *Provider) AppendRecords(ctx context.Context, zone string, records []lib
 		if err != nil {
 			return addedRecords, err
 		}
-		addedRecords = append(addedRecords, p.toLibdnsRecord(created))
+		// DNSPod's Record.Create answers only id, name and status: hand back
+		// the record asked for, with its new ID, so callers (certmagic) can
+		// match it by type and value
+		addedRecords = append(addedRecords, Record{ID: created.ID, base: libdnsRecord.RR()})
 	}
 
 	return addedRecords, nil
@@ -148,7 +154,7 @@ func (p *Provider) SetRecords(ctx context.Context, zone string, records []libdns
 			if err != nil {
 				return setRecords, err
 			}
-			setRecords = append(setRecords, p.toLibdnsRecord(created))
+			setRecords = append(setRecords, Record{ID: created.ID, base: libdnsRecord.RR()})
 			continue
 		}
 
@@ -162,10 +168,10 @@ func (p *Provider) SetRecords(ctx context.Context, zone string, records []libdns
 			if err != nil {
 				return setRecords, fmt.Errorf("update failed (%v) and fallback create also failed: %v", id, err)
 			}
-			setRecords = append(setRecords, p.toLibdnsRecord(created))
+			setRecords = append(setRecords, Record{ID: created.ID, base: libdnsRecord.RR()})
 			continue
 		}
-		setRecords = append(setRecords, p.toLibdnsRecord(updated))
+		setRecords = append(setRecords, Record{ID: updated.ID, base: libdnsRecord.RR()})
 	}
 
 	return setRecords, nil
@@ -200,9 +206,13 @@ func (p *Provider) DeleteRecords(ctx context.Context, zone string, records []lib
 }
 
 func (p *Provider) getClient() *dnspod.Client {
-	return dnspod.NewClient(dnspod.CommonParams{
+	client := dnspod.NewClient(dnspod.CommonParams{
 		LoginToken: p.APIToken,
 	})
+	if p.baseURL != "" {
+		client.BaseURL = p.baseURL
+	}
+	return client
 }
 
 func (p *Provider) getDomainID(zone string) (string, error) {
